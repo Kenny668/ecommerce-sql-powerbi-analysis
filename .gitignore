@@ -1,0 +1,13 @@
+# Local learning notes and backup files (not part of the public portfolio)
+POWER_BI_LEARNING_PLAN.md
+*_backup.pbix
+.agents/
+.codex/
+tmp/
+
+# Power BI / OS temporary files
+~$*.pbix
+*.tmp
+Thumbs.db
+Desktop.ini
+.DS_Store
