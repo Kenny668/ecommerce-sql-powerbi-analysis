@@ -1,18 +1,24 @@
-# 电商经营分析与客户价值分层
+# 电商经营分析、客户价值分层与 MySQL 性能扩展
 
-> 使用 MySQL 与 Power BI 分析 2024—2025 年模拟电商数据，完成经营概览、月度趋势、品类/商品/地区表现及 RFM 客户价值分层，并制作三页可视化看板。
+> 使用 MySQL 与 Power BI 分析 2024—2025 年模拟电商数据，完成经营分析、RFM 客户价值分层和三页可视化看板；进一步将订单明细扩展到约 500 万条，使用 Benchmark、EXPLAIN、索引和预聚合分析查询性能。
 
-[下载项目作品集 PDF](output/pdf/电商经营分析_项目作品集.pdf) · [查看 SQL 分析](sql/02_analysis_queries.sql) · [下载 Power BI 看板](ecommerce_business_analysis.pbix) · [查看 SQL 结果截图](assets/sql-results/)
+[查看业务分析 SQL](sql/02_analysis_queries.sql) · [查看规模化性能扩展](performance_extension/README.md) · [下载 Power BI 看板](ecommerce_business_analysis.pbix) · [下载业务分析作品集 PDF](output/pdf/电商经营分析_项目作品集.pdf)
+
+项目分为两个相互衔接的阶段：
+
+1. 业务分析阶段：基于原始模拟数据完成经营指标、趋势、品类、商品、地区和 RFM 分析，并制作 Power BI 看板。
+2. 性能扩展阶段：在独立测试数据库中将订单明细扩展到约 10 万、100 万和 500 万条，观察相同 SQL 在不同规模下的性能变化，并实践基础优化方法。
 
 ## 项目概览
 
 | 项目 | 内容 |
 |---|---|
-| 数据规模 | 500 名客户、4,714 笔订单、7,867 条订单明细 |
+| 业务分析数据 | 500 名客户、4,714 笔订单、7,867 条订单明细 |
+| 性能实验数据 | 约 10 万、100 万、500 万条订单明细 |
 | 分析工具 | MySQL、MySQL Workbench、Power BI Desktop |
-| 分析内容 | 经营指标、月度趋势、品类与商品、地区表现、RFM 客户分层 |
-| SQL 方法 | 多表连接、条件聚合、CTE、窗口函数、时间处理与安全除法 |
-| 项目成果 | 6 个核心分析模块、7 组查询结果、3 页 Power BI 看板 |
+| 分析内容 | 经营指标、月度趋势、品类与商品、地区表现、RFM 客户分层、查询性能 |
+| SQL 方法 | 多表连接、条件聚合、CTE、窗口函数、Benchmark、EXPLAIN、索引与预聚合 |
+| 项目成果 | 6 个核心业务分析模块、3 页 Power BI 看板、1 个规模化性能扩展模块 |
 
 统一销售额口径：
 
@@ -50,6 +56,32 @@
 
 ![RFM 客户价值分层](powerbi/screenshots/03_customer_rfm.png)
 
+## MySQL 规模化性能扩展
+
+业务分析完成后，进一步在独立的 `ecommerce_scale_test` 数据库中扩展模拟数据，测试两类查询：
+
+- 按 `order_id` 从大量订单明细中定位 2 条记录的点查询。
+- 关联订单与明细并计算 24 个月已完成销售额的分析型查询。
+
+测试环境为 Windows、MySQL 8.0 和 MySQL Workbench。每组查询先预热 1 次，再正式执行 3 次，并使用正式结果的中位数进行比较。
+
+| 订单明细规模 | 无索引点查询 | 有索引点查询 | 月度汇总无索引 | 月度汇总有索引 |
+|---|---:|---:|---:|---:|
+| 102,271 | 0.016 s | 0.000 s* | 0.109 s | 0.157 s |
+| 999,109 | 0.141 s | 0.000 s* | 1.125 s | 2.282 s |
+| 5,003,412 | 1.515 s | 0.000 s* | 8.688 s | 21.265 s |
+
+\* `0.000 s` 是 Workbench 显示值，表示耗时低于当前显示精度，不代表实际耗时为零。
+
+主要发现：
+
+- 无索引点查询随数据规模扩大，从 `0.016 s` 增加到 `1.515 s`。
+- 创建 `order_id` 二级索引后，点查询的访问类型由 `ALL` 变为 `ref`；500 万级时，`EXPLAIN rows` 从约 539 万降至 2。
+- 月度汇总查询创建同一索引后，MySQL 改变了 JOIN 顺序并使用该索引，但整体耗时没有下降。索引被使用不能单独证明整条 SQL 已得到优化。
+- 对频繁重复计算的月度指标，进一步创建 24 行月度汇总表，并模拟只重新计算和更新受影响月份。
+
+完整脚本、执行计划、原始耗时和复现步骤见[规模化性能扩展模块](performance_extension/README.md)。
+
 ## 分析问题
 
 本项目主要回答以下问题：
@@ -59,6 +91,8 @@
 3. 哪些品类和商品贡献了主要销售收入？
 4. 不同地区的销售规模、客单价和销售贡献有何差异？
 5. 如何根据客户最近消费、购买频率和消费金额进行价值分层？
+6. 数据扩大到数百万条后，相同 SQL 的性能如何变化？
+7. 索引、预聚合和受影响范围更新分别解决什么问题？
 
 ## 主要业务发现
 
@@ -154,6 +188,7 @@
 1. 在 MySQL Workbench 中运行 [`sql/01_database_schema.sql`](sql/01_database_schema.sql)，创建数据库和模拟数据。
 2. 运行 [`sql/02_analysis_queries.sql`](sql/02_analysis_queries.sql) 中的各分析模块。
 3. 使用 Power BI Desktop 打开 [`ecommerce_business_analysis.pbix`](ecommerce_business_analysis.pbix) 查看三页看板。
+4. 如需复现性能实验，按照 [`performance_extension/README.md`](performance_extension/README.md) 的顺序运行独立测试脚本。
 
 > 注意：`01_database_schema.sql` 开头包含 `DROP DATABASE IF EXISTS ecommerce_project`，会删除同名数据库，请仅在测试环境执行。
 
@@ -174,8 +209,20 @@ ecommerce_sql_analysis_portfolio/
 │       ├── 01_business_overview.png
 │       ├── 02_category_product_region.png
 │       └── 03_customer_rfm.png
-└── assets/
-    └── sql-results/
+├── assets/
+│   └── sql-results/
+└── performance_extension/
+    ├── README.md
+    ├── sql/
+    │   ├── 01_setup_scale_test.sql
+    │   ├── 02_generate_100k_data.sql
+    │   ├── 03_generate_1m_data.sql
+    │   ├── 04_generate_5m_data.sql
+    │   ├── 05_benchmark_explain.sql
+    │   └── 06_preaggregation_incremental.sql
+    └── results/
+        ├── performance_results.md
+        └── preaggregation_incremental.md
 ```
 
 ## 数据局限
@@ -185,3 +232,6 @@ ecommerce_sql_analysis_portfolio/
 3. 部分订单日期早于客户注册日期，因此未开展注册转化、新老客户和客户生命周期分析。
 4. 数据缺少采购成本、毛利率、库存、营销活动和售后原因等字段，因此不能直接判断盈利能力、库存风险或促销原因。
 5. RFM 四个客户层级均为 25%，是 `NTILE(4)` 分位数划分结果。
+6. 性能实验数据由原始样本重复扩展，数据分布较简单，不能等同于真实企业生产数据。
+7. 性能测试运行于单机、单用户顺序执行环境，未覆盖并发查询、持续写入、自动调度和分布式处理。
+8. 本项目在 500 万级已观察到明显性能变化，因此没有为了扩大数字继续进行可选的 1000 万级测试。
